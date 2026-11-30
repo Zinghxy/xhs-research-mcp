@@ -1,0 +1,13 @@
+.git
+.idea
+.vscode
+.github
+**/*.log
+bin
+dist
+vendor
+downloads
+Dockerfile
+docker-compose.yml
+.DS_Store
+cookies.json

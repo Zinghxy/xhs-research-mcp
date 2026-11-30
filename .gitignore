@@ -1,0 +1,32 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+xhs-research-mcp
+xiaohongshu-mcp
+bin/
+
+# Tests and coverage
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Go workspace / local env
+go.work
+go.work.sum
+.env
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Runtime data & downloads
+cookies.json
+downloads/
+debug/
+*.log
