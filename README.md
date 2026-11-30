@@ -1,5 +1,7 @@
 # xhs-research-mcp
 
+[![CI](https://github.com/Zinghxy/xhs-research-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Zinghxy/xhs-research-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Zinghxy/xhs-research-mcp)](https://github.com/Zinghxy/xhs-research-mcp/releases)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
@@ -61,12 +63,13 @@
 
 ## 快速开始
 
-### 1. 环境要求
+### 1. 获取程序
 
-- Go `1.27+`
-- 首次启动会自动下载并校验匹配的内置 Chromium（无需手动装 Chrome）
+**方式 A：直接下载预编译包（推荐，无需安装 Go）**
 
-### 2. 编译
+前往 [GitHub Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) 下载对应平台的可执行文件（支持 Windows amd64、macOS arm64/amd64、Linux amd64/arm64）。首次启动会自动下载并校验匹配的内置 Chromium，无需手动安装 Chrome。
+
+**方式 B：从源码编译（需要 Go `1.27+`）**
 
 ```bash
 git clone https://github.com/Zinghxy/xhs-research-mcp.git
@@ -79,7 +82,7 @@ go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp .
 go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp.exe .
 ```
 
-### 3. 启动服务（推荐只读模式）
+### 2. 启动服务（推荐只读模式）
 
 日常用于检索和调研时，强烈建议加上 `-readonly` 仅开放 11 个只读与登录工具：
 
@@ -91,7 +94,7 @@ go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp.exe .
 .\xhs-research-mcp.exe -readonly -port "127.0.0.1:18060"
 ```
 
-### 4. 登录状态检查与扫码登录
+### 3. 登录状态检查与扫码登录
 
 ```bash
 # 健康检查

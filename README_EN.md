@@ -1,5 +1,7 @@
 # xhs-research-mcp
 
+[![CI](https://github.com/Zinghxy/xhs-research-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Zinghxy/xhs-research-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Zinghxy/xhs-research-mcp)](https://github.com/Zinghxy/xhs-research-mcp/releases)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
@@ -22,6 +24,8 @@ A local Xiaohongshu (RedNote) MCP & HTTP server built in Go, engineered for high
 ---
 
 ## Quick Start
+
+Download a prebuilt binary from [GitHub Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) (Windows, macOS, Linux), or build from source (Go 1.27+):
 
 ```bash
 git clone https://github.com/Zinghxy/xhs-research-mcp.git
