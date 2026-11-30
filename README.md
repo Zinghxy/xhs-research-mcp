@@ -7,114 +7,70 @@
 
 **中文** | [English](./README_EN.md)
 
-面向信息检索与深度调研场景的小红书 MCP / HTTP 本地服务。基于 Go + Headless Browser 实现，在完整保留原有 MCP 能力的基础上，重点针对**搜索召回率、评论信噪比、上下文体积、浏览器稳定性与只读安全隔离**做了系统重构。
+基于 [xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) 二次开发的小红书检索工具，支持多关键词搜索、批量读取笔记和评论、下载原图，提供 MCP（Streamable HTTP）和 HTTP 接口。
 
----
+## 功能概览
 
-## 为什么做这个项目
+- **搜索翻页与多关键词聚合**：单次搜索支持滚动翻页（最高 80 条）；多关键词接口支持同时按「综合」和「最新」排序搜索（单次查询上限 60 条），自动去重并按匹配度与互动量排序，在候选足够时为「最新」结果预留一部分配额（最多约 30%）。
+- **自动搜索并读取笔记**：`/api/v1/research`（MCP 工具 `research_topic`）把多词搜索、筛选和批量读正文/评论合并为一次请求，返回精选笔记详情和其余候选列表。
+- **精简返回字段**：默认只保留正文、图片链接和主要互动/评论字段，去掉前端冗余数据，同时避免原始响应里 `nickname` 与 `nickName` 导致的 PowerShell 重复键报错；需要完整原始结构时可传 `raw: true` 或 `compact: false`。
+- **评论整理**：展开二级回复时优先展开作者回复和高赞评论（含「万」赞计数），将作者回复排在前面，并默认过滤「蹲」「求」「111」等简短水评（可用 `filter_noise_comments: false` 关闭）。
+- **下载原图到本地**：提供独立的图片下载接口，仅允许 `*.xhscdn.com` 域名（含重定向），单文件限制 32 MiB，目录限定在 `downloads/images/` 内，并按内容 SHA-256 去重，方便查看短正文笔记里的截图或表格。
+- **串行复用浏览器与内存缓存**：多个请求串行复用同一个常驻浏览器实例（空闲 10 分钟自动关闭，异常自动重建），内置搜索 15 分钟 / 详情 30 分钟内存缓存；遇到登录过期或验证拦截时停止继续抓取并返回已有结果。
+- **只读模式**：传入 `-readonly` 或设置 `XHS_READONLY=true` 后，不注册发布、评论、点赞、收藏、通知写操作及删除 Cookie 接口，仅开放 11 个只读和登录工具。
 
-在实际用 AI Agent 检索小红书做攻略、避雷、选型或资料查证时，直接调用传统抓取脚本通常会遇到几个典型问题：
+## 安装与运行
 
-- **召回太浅**：单次搜索只抓第一屏约 20 条，容易漏掉长尾真实反馈和近期最新动态。
-- **上下文浪费严重**：原始接口返回大量前端布局与埋点字段，单次调研极易打爆模型上下文；且原始 JSON 中 `nickname` 与 `nickName` 并存，Windows PowerShell 解析会直接报重复键错误。
-- **评论有效信息被淹没**：评论区大量“蹲 / 求 / 111 / dd”水评占位，而作者追评补充和高赞楼中楼往往没有展开。
-- **单次请求冷启动慢**：每次搜索或读详情都重新拉起浏览器，批量调研耗时高、停机容易留僵尸进程。
-- **只读调研存在误写风险**：单纯做检索时，如果把发帖、评论、点赞、删除 Cookie 等写接口暴露给 Agent，很容易因误调用触发风控或数据丢失。
-- **短文多图笔记难以核验**：很多关键信息（报价表、公告截图、流程图）都在图片里，直接读外链常受防盗链限制。
+### 方式一：下载预编译包（推荐）
 
-`xhs-research-mcp` 就是围绕这些问题设计的本地调研引擎。
+从 [Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) 下载对应系统的压缩包（Windows amd64、macOS arm64/amd64、Linux amd64/arm64），内含主程序 `xhs-research-mcp` 与扫码登录工具 `xhs-login`。首次运行会自动下载匹配的内置 Chromium。
 
----
+```bash
+# Linux / macOS（推荐日常检索使用只读模式）
+./xhs-research-mcp -readonly -port "127.0.0.1:18060"
 
-## 核心特性
-
-| 维度 | 传统单次抓取 | xhs-research-mcp |
-| --- | --- | --- |
-| 搜索召回 | 单关键词、仅首屏 ~20 条 | 滚动翻页（单次最高 80 条）+ 多关键词聚合 + 综合/最新双路召回（保留约 30% 最新帖配额） |
-| 一键调研 | 手写多轮搜索 + 逐篇拉详情 | `/api/v1/research` 与 `research_topic` 一次完成召回、去重打分、批量深读与候选留存 |
-| 输出结构 | 冗余字段多、`nickname`/`nickName` 冲突 | 默认无损精简结构（完整保留正文与图片链接），PowerShell 直接可解析，同时保留原始模式开关 |
-| 评论抓取 | 易被水评刷屏、漏掉作者回复 | 优先展开作者追评与高赞楼层（支持万赞识别），作者回复置顶，保守过滤纯水评 |
-| 图片核验 | 仅返回 CDN 外链 | 按需下载原图到本地工作区；严格校验 `xhscdn.com`（含重定向）、`os.OpenRoot` 防路径穿越、32 MiB 限制与 SHA-256 去重 |
-| 运行性能 | 每次请求新建浏览器 | 常驻浏览器池 + 可重入租约 + 健康检查 + 10 分钟空闲自动回收 + 15m/30m 内存 TTL 缓存 |
-| 账号安全 | 读写工具全部暴露 | 支持 `-readonly` / `XHS_READONLY=true`，在路由和 MCP 注册层彻底屏蔽所有写操作与删 Cookie 接口 |
-
----
-
-## 整体架构
-
-```text
-  MCP Client / HTTP Client (curl, PowerShell, Agent)
-                         │
-                         ▼
-         HTTP Router & MCP Server (Streamable HTTP)
-               ├── -readonly / XHS_READONLY 写操作隔离
-               ├── Legacy API (search / detail / list / profile)
-               └── Research Engine
-                     ├── Multi-Search (分页 + 多词 + 双路召回 + 广告/异常标记)
-                     ├── Batch Detail (批量深读 + 作者追评优先 + 水评过滤)
-                     ├── Compact Formatter (无损精简 / Markdown 输出)
-                     └── Safe Image Downloader (xhscdn 白名单 + OpenRoot + SHA256 去重)
-                         │
-                         ▼
-         Browser Pool (Lease + 健康检查 + 节流) + TTL Cache
+# Windows PowerShell
+.\xhs-research-mcp.exe -readonly -port "127.0.0.1:18060"
 ```
 
----
+### 方式二：Docker Compose
 
-## 快速开始
+仓库内置了 [docker-compose.yml](./docker-compose.yml)，镜像托管在 GHCR（默认启用 `XHS_READONLY=true`）：
 
-### 1. 获取程序
+```bash
+mkdir -p data downloads
+docker compose up -d
+```
 
-**方式 A：直接下载预编译包（推荐，无需安装 Go）**
-
-前往 [GitHub Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) 下载对应平台的可执行文件（支持 Windows amd64、macOS arm64/amd64、Linux amd64/arm64）。首次启动会自动下载并校验匹配的内置 Chromium，无需手动安装 Chrome。
-
-**方式 B：从源码编译（需要 Go `1.27+`）**
+### 方式三：从源码编译（需要 Go 1.27+）
 
 ```bash
 git clone https://github.com/Zinghxy/xhs-research-mcp.git
 cd xhs-research-mcp
-
-# Linux / macOS
-go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp .
-
-# Windows (PowerShell)
-go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp.exe .
+go build -ldflags "-s -w -X main.version=v1.0.1" -o xhs-research-mcp .
 ```
 
-### 2. 启动服务（推荐只读模式）
+### 登录账号
 
-日常用于检索和调研时，强烈建议加上 `-readonly` 仅开放 11 个只读与登录工具：
-
-```bash
-# Linux / macOS
-./xhs-research-mcp -readonly -port "127.0.0.1:18060"
-
-# Windows (PowerShell)
-.\xhs-research-mcp.exe -readonly -port "127.0.0.1:18060"
-```
-
-### 3. 登录状态检查与扫码登录
+启动服务后检查登录态：
 
 ```bash
-# 健康检查
 curl -s http://127.0.0.1:18060/health
-
-# 检查登录状态
 curl -s http://127.0.0.1:18060/api/v1/login/status
 ```
 
-若 `data.is_logged_in` 为 `false`，调用 `GET /api/v1/login/qrcode` 获取二维码 Base64，使用小红书 App 扫码登录；会话会自动保存到本地 `cookies.json`。
+未登录时可任选一种方式完成扫码（会话保存在本地 `cookies.json`）：
+- 调用 `GET /api/v1/login/qrcode` 获取 Base64 二维码，用小红书 App 扫码；
+- 或直接运行压缩包里的 `xhs-login`（需桌面图形环境）。
 
-> 注意：不要在其他浏览器同时登录同一个小红书账号，也不要把 `cookies.json` 提交到任何代码仓库。
+> 请勿把 `cookies.json` 提交到代码仓库，也尽量避免在其他浏览器同时登录同一账号。
 
----
+## 接入 MCP 客户端
 
-## 使用方式
+MCP 端点地址：`http://127.0.0.1:18060/mcp`（Streamable HTTP）。
 
-### 方式一：接入 MCP 客户端
-
-服务提供标准 Streamable HTTP MCP 端点：`http://127.0.0.1:18060/mcp`。
+<details>
+<summary><b>Cursor</b>（<code>.cursor/mcp.json</code>）</summary>
 
 ```json
 {
@@ -126,44 +82,79 @@ curl -s http://127.0.0.1:18060/api/v1/login/status
 }
 ```
 
-在 `-readonly` 模式下注册以下 **11 个只读工具**（完整模式共 22 个工具）：
+</details>
+
+<details>
+<summary><b>VS Code</b>（<code>.vscode/mcp.json</code>）</summary>
+
+```json
+{
+  "servers": {
+    "xhs-research": {
+      "type": "http",
+      "url": "http://127.0.0.1:18060/mcp"
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Claude Code</b>（命令行一键添加）</summary>
+
+```bash
+claude mcp add --transport http xhs-research http://127.0.0.1:18060/mcp
+```
+
+</details>
+
+<details>
+<summary><b>Cherry Studio / 其他支持 Streamable HTTP 的客户端</b></summary>
+
+1. 打开「设置 → MCP 服务器 → 添加服务器」；
+2. 类型选择 **Streamable HTTP**；
+3. URL 填写 `http://127.0.0.1:18060/mcp` 并保存启用。
+
+</details>
+
+`-readonly` 模式下注册以下 **11 个工具**（非只读模式包含全部 22 个读写工具）：
 
 | 工具名 | 说明 |
 | --- | --- |
-| `research_topic` | 一键主题调研：多关键词双路召回 + 精选 Top N 笔记深读 + 评论展开 + 可选短文原图落盘 |
-| `search_feeds_multi` | 多关键词聚合搜索，支持综合/最新双路召回、跨词重合加权与去重 |
-| `batch_get_feed_detail` | 批量读取指定笔记正文与评论，支持复用会话与按需下载原图 |
-| `download_feed_images` | 安全下载指定笔记的高清原图到本地目录，便于多模态视觉核验 |
-| `search_feeds` | 单关键词搜索（支持滚动翻页 `max_results`、`no_cache`、默认精简） |
-| `get_feed_detail` | 单篇笔记详情（支持作者追评优先、水评过滤、默认精简） |
-| `list_feeds` | 首页推荐流（默认精简） |
-| `user_profile` / `get_my_profile` | 获取指定用户或当前账号主页 |
-| `check_login_status` / `get_login_qrcode` | 登录状态检查与二维码获取 |
+| `research_topic` | 多关键词搜索并自动读取前 N 篇笔记正文与评论 |
+| `search_feeds_multi` | 多关键词聚合搜索，支持综合/最新排序与去重 |
+| `batch_get_feed_detail` | 批量读取指定笔记详情和评论，可选下载原图 |
+| `download_feed_images` | 下载指定笔记的原图到 `downloads/images/` |
+| `search_feeds` | 单关键词搜索（支持 `max_results` 翻页与 `no_cache`） |
+| `get_feed_detail` | 读取单篇笔记详情与评论 |
+| `list_feeds` | 获取首页推荐列表 |
+| `user_profile` / `get_my_profile` | 获取用户主页或当前账号主页 |
+| `check_login_status` / `get_login_qrcode` | 检查登录态与获取扫码二维码 |
 
-### 方式二：直接调用 HTTP API
+## HTTP 接口示例
 
-**一键主题调研（curl）：**
+### 自动搜索并读取笔记
 
 ```bash
 curl -s -X POST http://127.0.0.1:18060/api/v1/research \
   -H "Content-Type: application/json" \
   -d '{
     "keywords": ["深圳 机械键盘 体验店", "深圳 机械键盘 避雷"],
-    "top_n": 6,
+    "top_n": 5,
     "load_all_comments": true,
     "click_more_replies": true,
     "download_short_desc_images": true
   }'
 ```
 
-**Windows PowerShell（UTF-8 请求体，精简响应可直接解析）：**
+Windows PowerShell（中文 JSON 需传 UTF-8 字节）：
 
 ```powershell
 $base = 'http://127.0.0.1:18060'
 $body = @{
   keywords = @('深圳 机械键盘 体验店', '深圳 机械键盘 避雷')
-  top_n    = 6
-  download_short_desc_images = $true
+  top_n    = 5
 }
 $json = $body | ConvertTo-Json -Depth 6
 $res = Invoke-RestMethod "$base/api/v1/research" -Method Post `
@@ -172,53 +163,74 @@ $res = Invoke-RestMethod "$base/api/v1/research" -Method Post `
 $res.data.items | Select-Object feed_id, @{n='title';e={$_.detail.title}}
 ```
 
-完整接口参数与返回结构见 [docs/API.md](./docs/API.md)。
+精简返回结构示例（节选）：
 
----
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "feed_id": "66f1a2b3000000001e00abcd",
+        "detail": {
+          "title": "深圳三家机械键盘实体店实测对比",
+          "desc": "周末把南山和福田三家店都逛了一遍...",
+          "author": "示例作者",
+          "likes": 342,
+          "collects": 518,
+          "comments_count": 46,
+          "image_count": 6,
+          "images": ["https://sns-webpic-qc.xhscdn.com/..."],
+          "short_desc_hint": false,
+          "filtered_noise_count": 9,
+          "comments": [
+            {
+              "author": "示例作者",
+              "is_author": true,
+              "content": "补充一下，周日下午去人比较多，建议上午去试轴。",
+              "likes": 28
+            }
+          ]
+        }
+      }
+    ],
+    "other_candidates": [
+      {
+        "id": "66f1c4d5000000001a00ef01",
+        "title": "外设店试轴踩坑记录",
+        "matched_keywords": ["深圳 机械键盘 避雷"],
+        "recall_sources": ["综合", "最新"],
+        "score": 8.74
+      }
+    ]
+  }
+}
+```
+
+完整接口参数与字段说明见 [docs/API.md](./docs/API.md)。
 
 ## 启动参数与环境变量
 
 | 参数 / 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-port` | `:18060` | 监听地址与端口，建议本地绑定 `127.0.0.1:18060` |
-| `-headless` | `true` | 是否以无头模式运行浏览器 |
-| `-readonly` / `XHS_READONLY` | `false` | 只读模式，彻底禁用发布、评论、点赞、收藏、通知写操作与删 Cookie |
-| `-token` / `AUTH_TOKEN` | 空 | 可选 HTTP / MCP Bearer 鉴权 Token |
-| `COOKIES_PATH` | `./cookies.json` | 自定义会话 Cookie 文件路径 |
-| `XHS_MIN_DELAY_MS` | `800` | 浏览器池相邻请求最小随机间隔（毫秒） |
-| `XHS_MAX_DELAY_MS` | `1500` | 浏览器池相邻请求最大随机间隔（毫秒） |
-| `XHS_PROXY` | 空 | 可选代理地址（支持 HTTP / SOCKS5） |
+| `-port` | `:18060` | 监听地址和端口 |
+| `-headless` | `true` | 无头模式运行浏览器 |
+| `-readonly` / `XHS_READONLY` | `false` | 只读模式，不注册写操作与删 Cookie 接口 |
+| `-token` / `AUTH_TOKEN` | 空 | 可选 Bearer Token 鉴权 |
+| `COOKIES_PATH` | `./cookies.json` | 会话 Cookie 文件路径 |
+| `XHS_MIN_DELAY_MS` | `800` | 相邻请求最小间隔（毫秒） |
+| `XHS_MAX_DELAY_MS` | `1500` | 相邻请求最大间隔（毫秒） |
+| `XHS_PROXY` | 空 | 代理地址（HTTP / SOCKS5） |
 
----
-
-## 开发与测试
+## 测试与开发
 
 ```bash
-# 运行全部无网络单元测试
 go test -short ./...
-
-# 静态检查
 go vet ./...
-
-# Linux / macOS 竞态测试
-go test -race -short ./...
-
-# Windows 竞态测试（避免默认链接器退出码异常）
-go test -race -ldflags=-linkmode=external -short ./...
+go test -race -short ./...                                  # Linux / macOS
+go test -race -ldflags=-linkmode=external -short ./...      # Windows
 ```
 
----
+## 说明与开源协议
 
-## 安全与使用说明
-
-- **下载安全**：`download_feed_images` 仅允许从 `*.xhscdn.com` 拉取图片（包括所有 HTTP 重定向目标），通过 `os.OpenRoot` 限制写入路径在工作区安全目录内，校验真实文件头并限制单文件最大 32 MiB。
-- **风控保护**：批量调研与详情抓取一旦检测到平台登录过期或风控验证，会立刻熔断短路并返回已抓取的部分结果和告警，不会继续高频重试。
-- **合规声明**：本项目仅供个人学习、信息检索与技术研究使用，请合理控制请求频率并遵守目标平台服务条款。
-
----
-
-## 致谢与协议
-
-本项目基于 [xpzouying/xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp)（Apache License 2.0）进行二次开发与深度重构，在保留底层浏览器驱动、指纹一致性和基础操作能力之上，新增了浏览器会话池、TTL 缓存、翻页与多词双路召回、无损精简输出、评论清洗与作者回复优先、一键调研编排、安全原图下载及只读隔离模式。
-
-遵循 [Apache License 2.0](./LICENSE) 开源协议。
+本项目基于 [xpzouying/xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp)（Apache License 2.0）修改，遵循 [Apache License 2.0](./LICENSE) 协议。仅用于个人学习与信息检索，请控制请求频率并遵守平台相关规定。

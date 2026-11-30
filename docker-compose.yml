@@ -1,0 +1,15 @@
+services:
+  xhs-research-mcp:
+    image: ghcr.io/zinghxy/xhs-research-mcp:latest
+    container_name: xhs-research-mcp
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18060:18060"
+    environment:
+      TZ: Asia/Shanghai
+      XHS_READONLY: "true"
+      COOKIES_PATH: /app/data/cookies.json
+    volumes:
+      - ./data:/app/data
+      - ./downloads:/app/downloads

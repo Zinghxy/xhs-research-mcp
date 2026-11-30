@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run unit tests
+        run: go test -short ./...
+
+      - name: Build multi-platform archives
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            ext=""
+            if [ "$os" = "windows" ]; then ext=".exe"; fi
+
+            stage="dist/stage_${os}_${arch}"
+            mkdir -p "$stage"
+            echo "==> Building ${os}/${arch}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "${stage}/xhs-research-mcp${ext}" .
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "${stage}/xhs-login${ext}" ./cmd/login
+            cp LICENSE README.md "$stage/"
+
+            if [ "$os" = "windows" ]; then
+              (cd "$stage" && zip -q "../xhs-research-mcp_${VERSION}_${os}_${arch}.zip" "xhs-research-mcp${ext}" "xhs-login${ext}" LICENSE README.md)
+            else
+              tar -czf "dist/xhs-research-mcp_${VERSION}_${os}_${arch}.tar.gz" -C "$stage" "xhs-research-mcp${ext}" "xhs-login${ext}" LICENSE README.md
+            fi
+            rm -rf "$stage"
+          done
+          (cd dist && sha256sum xhs-research-mcp_* > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" \
+            dist/xhs-research-mcp_* \
+            dist/SHA256SUMS.txt \
+            --title "$VERSION" \
+            --generate-notes
+
+  docker:
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push Docker image
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          IMAGE="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          docker build \
+            --build-arg "VERSION=${VERSION}" \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:latest" \
+            .
+          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:latest"

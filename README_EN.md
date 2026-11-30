@@ -7,32 +7,28 @@
 
 [中文](./README.md) | **English**
 
-A local Xiaohongshu (RedNote) MCP & HTTP server built in Go, engineered for high-recall research, lossless context compression, comment signal extraction, and read-only account safety.
+A local Xiaohongshu (RedNote) search and note-reading server built on [xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp), exposing both MCP (Streamable HTTP) and HTTP APIs.
 
----
+## Features
 
-## Highlights
-
-- **One-Call Topic Research (`research_topic` / `POST /api/v1/research`)**: Multi-keyword dual recall (`综合` general + `最新` latest), cross-query deduplication, ~30% guaranteed fresh-post quota, promotion/anomaly flagging, and batch note + comment extraction in a single call.
-- **Paginated Multi-Keyword Search**: Scrolls beyond the initial 20-item viewport (up to 80 items per query) across up to 8 keywords with overlap-weighted ranking.
-- **Lossless Compact Output**: Preserves full note bodies and image URLs while removing redundant UI/tracking payload bloat; eliminates `nickname`/`nickName` key collisions in strict JSON parsers (e.g., Windows PowerShell).
-- **Author-First Comment Strategy**: Prioritizes expanding author replies and high-like threads (including `万`-scale Chinese counts), floats author comments to the top, and conservatively filters low-signal filler comments.
-- **Safe On-Demand Image Download**: Downloads original high-res note images locally for visual inspection, protected by strict `xhscdn.com` SSRF allowlisting (including redirects), `os.OpenRoot` path-traversal defense, 32 MiB cap, magic-byte sniffing, atomic `.part` writes, and SHA-256 deduplication.
-- **Persistent Browser Pool & TTL Cache**: Reentrant lease lock, health checks, panic auto-recovery, 10-minute idle shutdown, configurable request pacing, and 15m/30m in-memory caching.
-- **Read-Only Isolation (`-readonly` / `XHS_READONLY=true`)**: Disables all publish, comment, like, favorite, notification-write, and cookie-deletion endpoints at registration time, exposing only 11 read/login/research MCP tools.
-
----
+- **Paginated & Multi-Keyword Search**: Single-keyword search scrolls up to 80 items; multi-keyword search queries both general (`综合`) and latest (`最新`) sort orders (up to 60 items per query), deduplicates posts, and reserves up to ~30% of slots for latest-sort matches when available.
+- **Combined Search & Detail Workflow**: `POST /api/v1/research` (`research_topic`) runs multi-keyword search, ranks candidates, fetches details and comments for top N posts, and returns the remaining candidates in one call.
+- **Compact Responses**: Strips redundant frontend metadata while keeping full note bodies, image URLs, and key engagement/comment fields, avoiding `nickname`/`nickName` key collisions in strict JSON parsers such as PowerShell. Raw output remains available via `raw: true` / `compact: false`.
+- **Comment Cleanup**: Prioritizes expanding author replies and high-like threads (including `万`-scale counts), puts author replies first, and filters short filler comments by default (`filter_noise_comments: false` to disable).
+- **Local Image Download**: Downloads original images from `*.xhscdn.com` (including redirects) into `downloads/images/` with a 32 MiB per-file limit, path traversal checks (`os.OpenRoot`), and SHA-256 deduplication.
+- **Reused Browser Instance & TTL Cache**: Serially reuses a single browser instance across requests (auto-closed after 10 minutes idle, recreated on failure), caches search results for 15m and details for 30m (`no_cache: true` to bypass), and stops batch loops on login or verification blocks.
+- **Read-Only Mode**: `-readonly` or `XHS_READONLY=true` omits all publish, comment, like, favorite, notification-write, and cookie-deletion routes/tools, registering only 11 read and login tools.
 
 ## Quick Start
 
-Download a prebuilt binary from [GitHub Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) (Windows, macOS, Linux), or build from source (Go 1.27+):
+Download a prebuilt archive from [Releases](https://github.com/Zinghxy/xhs-research-mcp/releases) (includes `xhs-research-mcp` and `xhs-login` for Windows, macOS, and Linux), run via [docker-compose.yml](./docker-compose.yml), or build from source (Go 1.27+):
 
 ```bash
 git clone https://github.com/Zinghxy/xhs-research-mcp.git
 cd xhs-research-mcp
-go build -ldflags "-s -w -X main.version=v1.0.0" -o xhs-research-mcp .
+go build -ldflags "-s -w -X main.version=v1.0.1" -o xhs-research-mcp .
 
-# Start in recommended read-only mode
+# Start in read-only mode
 ./xhs-research-mcp -readonly -port "127.0.0.1:18060"
 ```
 
@@ -43,9 +39,11 @@ curl -s http://127.0.0.1:18060/health
 curl -s http://127.0.0.1:18060/api/v1/login/status
 ```
 
-If not logged in, call `GET /api/v1/login/qrcode` and scan with the Xiaohongshu app. Session cookies are stored locally in `cookies.json`.
+If not logged in, call `GET /api/v1/login/qrcode` and scan with the Xiaohongshu app (or run `xhs-login` on a desktop machine). Cookies are saved locally to `cookies.json`.
 
-### MCP Configuration (Streamable HTTP)
+### MCP Client Setup
+
+Endpoint: `http://127.0.0.1:18060/mcp` (Streamable HTTP).
 
 ```json
 {
@@ -57,42 +55,36 @@ If not logged in, call `GET /api/v1/login/qrcode` and scan with the Xiaohongshu 
 }
 ```
 
-### Example Research Request
+Claude Code CLI:
+
+```bash
+claude mcp add --transport http xhs-research http://127.0.0.1:18060/mcp
+```
+
+### Example Request
 
 ```bash
 curl -s -X POST http://127.0.0.1:18060/api/v1/research \
   -H "Content-Type: application/json" \
   -d '{
-    "keywords": ["tokyo ramen hidden gems", "tokyo ramen avoid"],
-    "top_n": 6,
+    "keywords": ["tokyo ramen", "tokyo ramen avoid"],
+    "top_n": 5,
     "load_all_comments": true,
-    "click_more_replies": true,
-    "download_short_desc_images": true
+    "click_more_replies": true
   }'
 ```
 
-See [docs/API.md](./docs/API.md) for full HTTP endpoint and MCP parameter documentation.
-
----
+Full HTTP and MCP parameter reference: [docs/API.md](./docs/API.md).
 
 ## Testing
 
 ```bash
 go test -short ./...
 go vet ./...
-go test -race -short ./...
+go test -race -short ./...                              # Linux / macOS
+go test -race -ldflags=-linkmode=external -short ./...  # Windows
 ```
 
-On Windows, run race tests with `-ldflags=-linkmode=external`:
+## License
 
-```powershell
-go test -race -ldflags=-linkmode=external -short ./...
-```
-
----
-
-## Acknowledgements & License
-
-Derived from [xpzouying/xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) (Apache License 2.0), extended with a persistent browser session pool, TTL caching, paginated dual-recall research workflows, lossless compact serialization, author-prioritized comment extraction, safe local image downloads, and read-only mode.
-
-Licensed under the [Apache License 2.0](./LICENSE). For personal research and educational use only.
+Modified from [xpzouying/xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) and licensed under the [Apache License 2.0](./LICENSE). For personal research and study only.

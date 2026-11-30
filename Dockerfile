@@ -83,8 +83,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 3. 创建目录并设置权限。
-RUN mkdir -p /app/data/home /app/data/config /app/images && \
-    chmod -R 777 /app/data /app/images
+RUN mkdir -p /app/data/home /app/data/config /app/images /app/downloads && \
+    chmod -R 777 /app/data /app/images /app/downloads
 
 # 4. 下载并解压内置浏览器。构建阶段预置，运行时零下载。
 # 版本号唯一来源：browser/browser_version.txt（Go 也读它，避免两处漂移）。
